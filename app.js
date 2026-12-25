@@ -20,7 +20,6 @@ const ICON = {
   route: '<path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
   share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4M12 2v13"/>',
   pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
-  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H3V3h12v2"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.640-6.360L21 8"/><path d="M21 3v5h-5"/>'
 };
 const svg = (n, s = 24, w = 2.2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">${ICON[n]}</svg>`;
@@ -53,7 +52,7 @@ const std = (h) => `${round2(h)} Std.`;
 const chf = (x) => { const [a, b] = Math.abs(round2(x)).toFixed(2).split('.'); return `${a.replace(/\B(?=(\d{3})+$)/g, '’')}.${b}`; };
 
 /* ---------- Daten ----------
-   employers: { id, name, address, email, rate, color, archived, rules }
+   employers: { id, name, address, rate, color, archived, rules }
    rules:     feste Einsätze { id, wd, from, to, every (1|2 Wochen), start, end, anchor }
    shifts:    bestätigte, geänderte, ausgefallene und einmalige Einsätze
               { id, emp, day, from, to, pause, note, status: plan|done|out, rate, rule }
@@ -69,7 +68,7 @@ function cleanDb(raw) {
   raw.employers.forEach((e) => {
     if (!e || !e.id || !e.name) return;
     o.employers.push({
-      id: String(e.id), name: String(e.name), address: String(e.address || ''), email: String(e.email || ''),
+      id: String(e.id), name: String(e.name), address: String(e.address || ''),
       rate: Math.max(0, +e.rate || 0), color: (Math.abs(parseInt(e.color, 10)) || 0) % COLORS, archived: !!e.archived,
       rules: (Array.isArray(e.rules) ? e.rules : []).filter((r) => r && r.id && r.wd >= 0 && r.wd <= 6 && okTime(r.from, r.to) && isDay(r.start) && isDay(r.anchor))
         .map((r) => ({ id: String(r.id), wd: +r.wd, from: r.from, to: r.to, every: r.every === 2 ? 2 : 1, start: r.start, end: isDay(r.end) ? r.end : null, anchor: r.anchor }))
@@ -319,7 +318,7 @@ function empDraft() {
   const rows = e ? activeRules(e).map((r) => ({ id: r.id, wd: r.wd, on: true, from: r.from, to: r.to, every: r.every, next: nextOf(r) })) : [];
   DAYS.forEach((_, wd) => { if (!rows.some((r) => r.wd === wd)) rows.push({ id: 'neu' + wd, wd, on: false, neu: true, from: 480, to: 690, every: 1, next: nextOn(wd, today()) }); });
   rows.sort((a, b) => a.wd - b.wd || a.from - b.from);
-  return { name: e ? e.name : '', address: e ? e.address : '', email: e ? e.email : '', rate: e ? chf(e.rate).replace('’', '') : '', rows, open: null, retro: 'now', error: '' };
+  return { name: e ? e.name : '', address: e ? e.address : '', rate: e ? chf(e.rate).replace('’', '') : '', rows, open: null, retro: 'now', error: '' };
 }
 const parseRate = (t) => { const s = String(t).replace(/[’'\s]|chf/gi, '').replace(',', '.'); return s === '' ? 0 : /^\d+(\.\d{1,2})?$/.test(s) ? +s : NaN; };
 function viewEditEmp() {
@@ -343,7 +342,6 @@ function viewEditEmp() {
   return `${backBtn()}<h1 style="font-size:32px">${e ? 'Bearbeiten' : 'Arbeitgeber erfassen'}</h1>
   ${field('name', 'Name', 'text', 'z. B. Familie Keller', 'autocapitalize="words"')}
   ${field('address', 'Adresse', 'text', 'Strasse Nr., PLZ Ort', 'autocapitalize="words"')}
-  ${field('email', 'E-Mail für Berichte', 'email', 'freiwillig', 'autocapitalize="none" inputmode="email"')}
   <div><label class="row between"><span class="lab">Stundensatz in CHF</span><input class="input rate" id="f-rate" type="text" inputmode="decimal" value="${esc(d.rate)}" data-inp="rate" placeholder="0.00" autocomplete="off"></label>
   ${fold(rateChanged, `<div class="stack g8" style="padding-top:12px"><span class="small">Der neue Stundensatz gilt</span>${seg('retro', [['now', 'Ab jetzt'], ['all', 'Auch für bisherige']], d.retro)}</div>`)}</div>
   <div><div class="stack"><div class="stack g2"><span class="lab">Wann arbeitest du hier?</span><span class="small">Tage antippen</span></div>
@@ -365,11 +363,11 @@ function saveEmp() {
   if (!e) {
     const used = activeEmps().map((x) => x.color);
     const color = [...Array(COLORS).keys()].find((c) => !used.includes(c)) ?? db.employers.length % COLORS;
-    e = { id: uid(), name, address: '', email: '', rate, color, archived: false, rules: [] };
+    e = { id: uid(), name, address: '', rate, color, archived: false, rules: [] };
     db.employers.push(e);
   }
   if (rate !== e.rate && d.retro === 'all') Object.values(db.shifts).forEach((s) => { if (s.emp === e.id && s.status === 'done') s.rate = rate; });
-  Object.assign(e, { name, address: d.address.trim(), email: d.email.trim(), rate });
+  Object.assign(e, { name, address: d.address.trim(), rate });
   d.rows.forEach((r) => {
     const old = e.rules.find((x) => x.id === r.id);
     const next = { wd: r.wd, from: r.from, to: r.to, every: r.every, anchor: r.next };
@@ -493,8 +491,7 @@ function viewReport() {
     ${r.notes.map((s) => `<span class="small wrap" style="color:var(--text)"><b>${short(s.day)}</b> ${esc(s.note)}</span>`).join('')}` : '<span class="sub">Keine erledigten Einsätze in diesem Zeitraum.</span>'}</div>
   <label class="check"><input type="checkbox" data-chg="money" ${m ? 'checked' : ''}>Betrag in CHF anzeigen</label>
   <button type="button" class="btn" data-act="pdf" ${r.list.length ? '' : 'disabled'}>${svg('share', 24)}Als PDF senden</button>
-  <span class="small" style="text-align:center">Per Mail, WhatsApp oder zum Drucken</span>
-  ${r.e.email ? `<button type="button" class="btn secondary" data-act="copyMail">${svg('copy', 22)}<span class="wrap">${esc(r.e.email)} kopieren</span></button>` : ''}`;
+  <span class="small" style="text-align:center">Per Mail, WhatsApp oder zum Drucken</span>`;
 }
 
 /* ---------- Bericht als PDF (direkt auf dem iPhone erzeugt, wie im Blutdruck-Tagebuch) ---------- */
@@ -783,7 +780,6 @@ const ACT = {
   every: (b, id) => { rowOf(id).every = +b.dataset.v; render(); }, next: (b, id) => { rowOf(id).next = b.dataset.v; render(); },
   retro: (b) => { draft.retro = b.dataset.v; render(); },
   pdf: () => { const r = reportData(draft); shareFile(new File([buildReportPdf(draft)], safeName(`Stunden ${r.e.name} ${r.title}`) + '.pdf', { type: 'application/pdf' })); },
-  copyMail: async () => { try { await navigator.clipboard.writeText(emp(draft.emp).email); toast('E-Mail-Adresse kopiert'); } catch (e) { toast('Kopieren hat nicht geklappt.'); } },
   backup: () => shareFile(new File([JSON.stringify({ app: 'stunden-tagebuch', created: new Date().toISOString(), data: db })], `Stunden-Sicherung ${today()}.json`, { type: 'application/json' })),
   update: updateNow, sheetYes: () => closeSheet(true), sheetNo: () => closeSheet(false)
 };

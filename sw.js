@@ -1,6 +1,6 @@
 // Offline-Unterstützung: Die App-Dateien werden auf dem Handy zwischengespeichert.
 // Bei jeder Änderung an den App-Dateien die Versionsnummer erhöhen.
-const CACHE = 'stunden-v1';
+const CACHE = 'stunden-v2';
 const FILES = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
