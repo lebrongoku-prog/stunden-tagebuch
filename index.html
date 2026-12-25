@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stunden-Tagebuch</title>
+<meta name="theme-color" content="#EAF4EE">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stunden">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="tabs" class="tabs"></main>
+<nav id="nav" class="nav" aria-label="Hauptmenü"></nav>
+<main id="sub" class="sub-page" hidden></main>
+<div id="sheet"></div>
+<div id="toast" class="toast" role="status"></div>
+<script>
+// Notfall-Anzeige statt leerer Seite, falls eine App-Datei nicht geladen werden konnte.
+(function () {
+  function zeigen(grund) {
+    if (document.getElementById('tabs').children.length || document.getElementById('notfall')) return;
+    var box = document.createElement('div');
+    box.id = 'notfall';
+    box.style.cssText = 'position:fixed;inset:0;z-index:99;background:#EAF4EE;font:19px -apple-system,system-ui,sans-serif;color:#1B1F23;padding:60px 22px';
+    box.innerHTML = '<h1 style="font-size:28px;margin:0 0 12px">Die App konnte nicht starten</h1>'
+      + '<p>Bitte auf «App reparieren» tippen. Alle Einträge bleiben erhalten.</p>'
+      + '<button type="button" style="font:inherit;font-weight:700;width:100%;min-height:60px;border:none;border-radius:16px;background:#1D4E89;color:#fff">App reparieren</button>'
+      + '<p style="color:#4A5058;font-size:14px;margin-top:20px"></p>';
+    box.lastChild.textContent = 'Grund: ' + grund;
+    document.body.appendChild(box);
+    box.querySelector('button').onclick = function () {
+      // Nur die zwischengespeicherten App-Dateien löschen, nie die Einträge (localStorage)
+      var fertig = function () { location.replace(location.pathname + '?neu=' + Date.now()); };
+      if (!window.caches) return fertig();
+      caches.keys().then(function (ks) {
+        return Promise.all(ks.filter(function (k) { return k.indexOf('stunden-') === 0; }).map(function (k) { return caches.delete(k); }));
+      }).then(fertig, fertig);
+    };
+  }
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    zeigen(t && t.tagName ? 'Datei nicht geladen: ' + (t.src || t.href) : e.message || 'unbekannter Fehler');
+  }, true);
+  setTimeout(function () { zeigen('Zeitüberschreitung beim Laden'); }, 6000);
+})();
+</script>
+<script src="app.js"></script>
+</body>
+</html>
