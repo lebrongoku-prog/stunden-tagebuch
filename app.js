@@ -365,6 +365,9 @@ function empDraft() {
   rows.sort((a, b) => a.wd - b.wd || a.from - b.from);
   return { name: e ? e.name : '', address: e ? e.address : '', rate: e ? chf(e.rate).replace('’', '') : '', rows, retro: 'now', error: '' };
 }
+// Einzelne Felder zum Auswählen der Wiederholung
+const choices = (act, opts, cur) => opts.map(([v, l]) => `<button type="button" class="pick opt" data-act="${act}" data-v="${v}" aria-pressed="${v === cur}"><span>${l}</span>${svg('check', 24, 3)}</button>`).join('');
+const IDEA_HINT = '<div class="small" style="padding-top:8px">Du planst Woche für Woche: Im «Plan» steht der Tag als Vorschlag. Antippen, wenn du arbeitest.</div>';
 const EVERY = { 1: 'Jede Woche', 2: 'Alle 2 Wochen', 0: 'Individuell' };
 const parseRate = (t) => { const s = String(t).replace(/[’'\s]|chf/gi, '').replace(',', '.'); return s === '' ? 0 : /^\d+(\.\d{1,2})?$/.test(s) ? +s : NaN; };
 function viewEditEmp() {
@@ -382,8 +385,8 @@ function viewEditEmp() {
       <div>${modeSeg(r, r.id)}
         ${fold(!r.part, `<div class="cols2" style="padding-top:10px">${['from', 'to'].map((k) => `<label class="stack g4"><span class="small">${k === 'from' ? 'Von' : 'Bis'}</span><input class="input" type="time" value="${hm(r[k])}" data-chg="ruleTime" data-id="${r.id}" data-k="${k}"></label>`).join('')}</div>`)}
         ${fold(!!r.part, `<div style="padding-top:10px">${hoursBlock(r, r.id)}</div>`)}</div>
-      <div><div class="stack g8"><b>Wie oft?</b>${[1, 2, 0].map((v) => `<button type="button" class="pick" data-act="every:${r.id}" data-v="${v}" aria-pressed="${r.every === v}"><span>${EVERY[v]}</span>${svg('check', 24, 3)}</button>`).join('')}</div>
-        ${fold(r.every === 0, '<div class="small" style="padding-top:8px">Du planst Woche für Woche: Im «Plan» steht der Tag als Vorschlag. Antippen, wenn du arbeitest.</div>')}
+      <div><div class="stack g8"><b>Wie oft?</b>${choices(`every:${r.id}`, [1, 2, 0].map((v) => [v, EVERY[v]]), r.every)}</div>
+        ${fold(r.every === 0, IDEA_HINT)}
         ${fold(r.every === 2, `<div class="stack g4" style="padding-top:10px"><span class="small">Nächstes Mal am</span>${seg(`next:${r.id}`, [[base, lab(base)], [alt, lab(alt)]], r.next)}</div>`)}</div>
     </div></div>`, 'r-' + r.id);
   };
@@ -472,26 +475,30 @@ function saveShift() {
 function viewNewShift() {
   const list = activeEmps();
   if (!list.length) return `${backBtn()}<h1 style="font-size:32px">Einsatz planen</h1>${noEmployer('Für einen Einsatz braucht es zuerst einen Arbeitgeber.')}`;
-  draft ??= { emp: list.length === 1 ? list[0].id : null, day: view.day || today(), from: 540, to: 660, part: null, pause: 0, rep: 0, error: '' };
-  const d = draft, late = !d.rep && !isAhead(d.day, d.from) && (d.day < today() || d.to <= nowMin());
+  draft ??= { emp: list.length === 1 ? list[0].id : null, day: view.day || today(), from: 540, to: 660, part: null, pause: 0, rep: 'once', error: '' };
+  const d = draft, late = d.rep === 'once' && !isAhead(d.day, d.from) && (d.day < today() || d.to <= nowMin());
   return `${backBtn()}<h1 style="font-size:32px">Einsatz planen</h1>
   <div class="stack g8"><b>Bei wem?</b>${list.map((e) => `<button type="button" class="pick" data-act="pick" data-id="${e.id}" aria-pressed="${d.emp === e.id}">${av(e, 's36')}<span class="wrap">${esc(e.name)}</span>${d.emp === e.id ? svg('check', 24, 3) : ''}</button>`).join('')}</div>
   <div class="stack g8"><b>Wann?</b><label class="field"><span>${longDay(d.day)}</span>${svg('cal')}<input class="over" type="date" value="${d.day}" data-chg="newDay" aria-label="Tag wählen"></label></div>
   ${timeBlock(d)}
-  <div class="stack g8"><b>Wiederholen?</b>${seg('rep', [[0, 'Nur einmal'], [1, 'Jede Woche'], [2, 'Alle 2 Wochen']], d.rep)}</div>
+  <div><div class="stack g8"><b>Wie oft?</b>${choices('rep', [['once', 'Nur einmal'], [1, EVERY[1]], [2, EVERY[2]], [0, EVERY[0]]], d.rep)}</div>
+    ${fold(d.rep === 0, IDEA_HINT.replace('Du planst', 'Dieser Einsatz wird eingetragen. Danach planst du'))}</div>
   ${fold(!!d.error, `<div class="error" role="alert">${esc(d.error)}</div>`)}
   <button type="button" class="btn" data-act="saveNew">${svg('check', 26, 2.5)}${durBad(d) ? 'Einsatz' : std(hours(d))} ${late ? 'eintragen' : 'planen'}</button>`;
 }
 // Trifft ein neuer fester Einsatz irgendwann auf einen bestehenden festen Einsatz?
-const ruleClash = (e, d) => activeRules(e).some((r) => r.every !== 0 && r.wd === weekday(d.day) && overlap(r, d)
-  && (r.every === 1 || d.rep === 1 || (diffDays(r.anchor, d.day) / 7) % 2 === 0));
+const ruleClash = (e, d) => activeRules(e).some((r) => r.wd === weekday(d.day) && overlap(r, d)
+  && (d.rep === 0 || r.every === 0 ? d.rep === r.every : r.every === 1 || d.rep === 1 || (diffDays(r.anchor, d.day) / 7) % 2 === 0));
 function saveNew() {
   const d = draft, e = emp(d.emp);
-  d.error = !e ? 'Bitte einen Arbeitgeber antippen.' : durBad(d) ? DUR_ERROR : clash(e.id, d.day, d) || (d.rep && ruleClash(e, d)) ? 'Zu dieser Zeit ist bei diesem Arbeitgeber schon ein Einsatz eingetragen.' : '';
+  d.error = !e ? 'Bitte einen Arbeitgeber antippen.' : durBad(d) ? DUR_ERROR : clash(e.id, d.day, d) || (d.rep !== 'once' && ruleClash(e, d)) ? 'Zu dieser Zeit ist bei diesem Arbeitgeber schon ein Einsatz eingetragen.' : '';
   if (d.error) { render(); return; }
-  if (d.rep) {
-    e.rules.push({ id: uid(), wd: weekday(d.day), from: d.from, to: d.to, part: d.part, every: d.rep, start: d.day, end: null, anchor: d.day });
-    save(); toast('Einsätze geplant');
+  if (d.rep !== 'once') {
+    const id = uid();
+    e.rules.push({ id, wd: weekday(d.day), from: d.from, to: d.to, part: d.part, every: d.rep, start: d.day, end: null, anchor: d.day });
+    // Individuell: Der gewählte Tag ist geplant, alle weiteren sind nur Vorschläge
+    if (d.rep === 0) putShift({ id: `${id}@${d.day}`, emp: e.id, day: d.day, from: d.from, to: d.to, part: d.part, pause: 0, note: '', rule: id }, { status: 'plan', rate: null });
+    save(); toast(d.rep === 0 ? 'Einsatz geplant' : 'Einsätze geplant');
   } else {
     const late = d.day < today() || (d.day === today() && d.to <= nowMin());
     putShift({ id: uid(), emp: e.id, day: d.day, from: d.from, to: d.to, part: d.part, pause: 0, note: '', rule: null }, { status: late ? 'done' : 'plan', rate: late ? e.rate : null });
@@ -817,7 +824,7 @@ const ACT = {
   saveShift, saveEmp, saveNew, delEmp: deleteEmp,
   outShift: () => { const s = findShift(view.id, view.day); setStatus(s, 'out'); ui.touched.add(s.id); toast('Einsatz ausgefallen'); back(); },
   delShift: async () => { const id = view.id; if (await ask('Einsatz löschen?', 'Der Einsatz verschwindet aus dem Plan und aus den Stunden.', 'Löschen')) { delete db.shifts[id]; save(); toast('Gelöscht'); back(); } },
-  pick: (b) => { draft.emp = b.dataset.id; draft.error = ''; render(); }, rep: (b) => { draft.rep = +b.dataset.v; render(); },
+  pick: (b) => { draft.emp = b.dataset.id; draft.error = ''; render(); }, rep: (b) => { draft.rep = b.dataset.v === 'once' ? 'once' : +b.dataset.v; draft.error = ''; render(); },
   wd: (b) => {
     const wd = +b.dataset.v, rows = draft.rows.filter((r) => r.wd === wd), on = !rows.some((r) => r.on);
     rows.forEach((r) => { r.on = on; });
