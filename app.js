@@ -8,6 +8,9 @@ const DAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samsta
 const DAY2 = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const COLORS = 8;
+// «Nur Stunden»: Tageszeit statt genauer Zeit. from/to bleiben gefüllt (Beginn der Tageszeit plus Dauer),
+// damit Sortieren und Rechnen überall gleich funktionieren; angezeigt wird nur die Tageszeit.
+const PARTS = { am: ['Vormittag', 480], pm: ['Nachmittag', 780], ev: ['Abend', 1020], day: ['Ganzer Tag', 480] };
 const LOOKBACK = 120; // so viele Tage zurück werden unbestätigte Einsätze gezeigt
 const ICON = {
   back: '<path d="m15 18-6-6 6-6"/>', next: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
@@ -44,7 +47,8 @@ const nextOn = (wd, from) => addDays(from, (wd - weekday(from) + 7) % 7);
 const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && ymd(parseDay(s)) === s;
 const hm = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 const toMin = (s) => { const m = /^(\d{1,2}):(\d{2})/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : null; };
-const span = (s) => `${hm(s.from)} – ${hm(s.to)}`;
+const span = (s) => (s.part ? PARTS[s.part][0] : `${hm(s.from)} – ${hm(s.to)}`);
+const partOf = (p) => (typeof p === 'string' && Object.hasOwn(PARTS, p) ? p : null);
 const dayMonth = (s) => { const d = parseDay(s); return `${d.getDate()}. ${MONTHS[d.getMonth()]}`; };
 const longDay = (s) => `${DAYS[weekday(s)]}, ${dayMonth(s)}`;
 const dmy = (s) => { const d = parseDay(s); return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`; };
@@ -53,9 +57,9 @@ const chf = (x) => { const [a, b] = Math.abs(round2(x)).toFixed(2).split('.'); r
 
 /* ---------- Daten ----------
    employers: { id, name, address, rate, color, archived, rules }
-   rules:     feste Einsätze { id, wd, from, to, every (1|2 Wochen), start, end, anchor }
+   rules:     feste Einsätze { id, wd, from, to, part, every (1|2 Wochen), start, end, anchor }
    shifts:    bestätigte, geänderte, ausgefallene und einmalige Einsätze
-              { id, emp, day, from, to, pause, note, status: plan|done|out, rate, rule }
+              { id, emp, day, from, to, part, pause, note, status: plan|done|out, rate, rule }
    Aus den Regeln berechnete Einsätze werden erst gespeichert, wenn etwas damit geschieht. */
 const emptyDb = () => ({ v: 1, employers: [], shifts: {}, settings: { money: true } });
 let db = load();
@@ -71,14 +75,14 @@ function cleanDb(raw) {
       id: String(e.id), name: String(e.name), address: String(e.address || ''),
       rate: Math.max(0, +e.rate || 0), color: (Math.abs(parseInt(e.color, 10)) || 0) % COLORS, archived: !!e.archived,
       rules: (Array.isArray(e.rules) ? e.rules : []).filter((r) => r && r.id && r.wd >= 0 && r.wd <= 6 && okTime(r.from, r.to) && isDay(r.start) && isDay(r.anchor))
-        .map((r) => ({ id: String(r.id), wd: +r.wd, from: r.from, to: r.to, every: r.every === 2 ? 2 : 1, start: r.start, end: isDay(r.end) ? r.end : null, anchor: r.anchor }))
+        .map((r) => ({ id: String(r.id), wd: +r.wd, from: r.from, to: r.to, part: partOf(r.part), every: r.every === 2 ? 2 : 1, start: r.start, end: isDay(r.end) ? r.end : null, anchor: r.anchor }))
     });
   });
   const ids = new Set(o.employers.map((e) => e.id));
   Object.values(raw.shifts).forEach((s) => {
     if (!s || !s.id || !ids.has(String(s.emp)) || !isDay(s.day) || !okTime(s.from, s.to)) return;
     o.shifts[s.id] = {
-      id: String(s.id), emp: String(s.emp), day: s.day, from: s.from, to: s.to, pause: Math.max(0, +s.pause || 0),
+      id: String(s.id), emp: String(s.emp), day: s.day, from: s.from, to: s.to, part: partOf(s.part), pause: Math.max(0, +s.pause || 0),
       note: String(s.note || ''), status: ['done', 'out'].includes(s.status) ? s.status : 'plan',
       rate: s.rate == null ? null : Math.max(0, +s.rate || 0), rule: s.rule ? String(s.rule) : null
     };
@@ -110,13 +114,13 @@ function shiftsOn(day) {
   const list = [...(byDay[day] || [])];
   db.employers.forEach((e) => e.rules.forEach((r) => {
     const id = `${r.id}@${day}`;
-    if (occurs(r, day) && !db.shifts[id]) list.push({ id, emp: e.id, day, from: r.from, to: r.to, pause: 0, note: '', status: 'plan', rate: null, rule: r.id });
+    if (occurs(r, day) && !db.shifts[id]) list.push({ id, emp: e.id, day, from: r.from, to: r.to, part: r.part || null, pause: 0, note: '', status: 'plan', rate: null, rule: r.id });
   }));
   return list.sort((a, b) => a.from - b.from || a.id.localeCompare(b.id));
 }
 function shiftsIn(from, to) { const l = []; for (let d = from; d <= to; d = addDays(d, 1)) l.push(...shiftsOn(d)); return l; }
 const findShift = (id, day) => shiftsOn(day).find((s) => s.id === id);
-const hours = (s) => round2((s.to - s.from - s.pause) / 60);
+const hours = (s) => round2((s.to - s.from - (s.pause || 0)) / 60);
 const sumHours = (list) => round2(list.reduce((n, s) => n + hours(s), 0));
 // Betrag: Stunden je Stundensatz zusammenzählen, dann multiplizieren (so rechnet auch der Bericht)
 function moneyOf(list) {
@@ -135,11 +139,13 @@ function openBefore(day) {
 function putShift(s, patch) { const o = { ...s, ...patch }; db.shifts[o.id] = o; save(); return o; }
 function setStatus(s, status) {
   const r = s.rule && emp(s.emp).rules.find((x) => x.id === s.rule);
-  if (status === 'plan' && r && s.from === r.from && s.to === r.to && !s.pause && !s.note) { delete db.shifts[s.id]; save(); return; }
+  if (status === 'plan' && r && s.from === r.from && s.to === r.to && (s.part || null) === (r.part || null) && !s.pause && !s.note) { delete db.shifts[s.id]; save(); return; }
   putShift(s, { status, rate: status === 'done' ? (s.rate ?? emp(s.emp).rate) : null });
 }
 // Überschneidet sich ein Einsatz mit einem anderen beim selben Arbeitgeber?
-const clash = (e, day, from, to, skip) => shiftsOn(day).some((s) => s.emp === e && s.id !== skip && s.status !== 'out' && s.from < to && from < s.to);
+// Ohne genaue Zeit gilt nur dieselbe Tageszeit als doppelt.
+const overlap = (a, b) => (a.part || b.part ? a.part === b.part : a.from < b.to && b.from < a.to);
+const clash = (e, day, t, skip) => shiftsOn(day).some((s) => s.emp === e && s.id !== skip && s.status !== 'out' && overlap(s, t));
 
 /* Feste Einsätze ändern: Vergangenes bleibt, wie es war. Die alte Regel endet, die neue gilt ab heute
    (oder ab morgen, wenn der heutige Einsatz schon bestätigt ist). */
@@ -148,14 +154,14 @@ function replaceRule(e, old, next) {
   const kept = db.shifts[`${old.id}@${now}`];
   const cut = kept && kept.status === 'done' ? addDays(now, 1) : now;
   const from = old.start > cut ? old.start : cut;
-  const neu = next && { id: uid(), wd: next.wd, from: next.from, to: next.to, every: next.every, start: from, end: null, anchor: next.anchor };
+  const neu = next && { id: uid(), wd: next.wd, from: next.from, to: next.to, part: next.part || null, every: next.every, start: from, end: null, anchor: next.anchor };
   // Künftige Ausnahmen (ausgefallen, andere Zeit) auf die neue Regel übertragen
   Object.values(db.shifts).filter((s) => s.rule === old.id && s.day >= from && s.status !== 'done').forEach((s) => {
     delete db.shifts[s.id];
     if (neu && occurs(neu, s.day)) {
       const id = `${neu.id}@${s.day}`;
-      const timesChanged = s.from !== old.from || s.to !== old.to;
-      db.shifts[id] = { ...s, id, rule: neu.id, ...(timesChanged ? {} : { from: neu.from, to: neu.to }) };
+      const timesChanged = s.from !== old.from || s.to !== old.to || (s.part || null) !== (old.part || null);
+      db.shifts[id] = { ...s, id, rule: neu.id, ...(timesChanged ? {} : { from: neu.from, to: neu.to, part: neu.part }) };
     }
   });
   if (old.start >= from && !Object.values(db.shifts).some((s) => s.rule === old.id)) e.rules = e.rules.filter((r) => r !== old);
@@ -184,6 +190,29 @@ const stepper = (label, k, v) => `<div class="card stepper"><b>${label}</b><div 
   <button type="button" class="round" data-act="step" data-k="${k}" data-v="-15" aria-label="${label}: 15 Minuten früher">${svg('minus', 24, 2.6)}</button>
   <label class="time"><span data-an="tick" data-now="${v}">${hm(v)}</span><input class="over" type="time" value="${hm(v)}" data-chg="time" data-k="${k}" aria-label="${label}"></label>
   <button type="button" class="round" data-act="step" data-k="${k}" data-v="15" aria-label="${label}: 15 Minuten später">${svg('plus', 24, 2.6)}</button></div></div>`;
+// Auswahl «Genaue Zeit» oder «Nur Stunden»; o ist der Entwurf eines Einsatzes oder eines festen Tages
+const modeSeg = (o, id = '') => seg(`mode:${id}`, [['time', 'Genaue Zeit'], ['hours', 'Nur Stunden']], o.part ? 'hours' : 'time');
+function hoursBlock(o, id = '') {
+  const v = o.to - o.from, d = `data-id="${esc(id)}"`;
+  const p = o.part || o.lastPart || 'am';
+  return `<div class="stack"><div class="parts" role="group" aria-label="Tageszeit">${Object.entries(PARTS).map(([k, [l]]) => `<button type="button" data-act="part" data-v="${k}" ${d} aria-pressed="${p === k}">${l}</button>`).join('')}</div>
+    <div class="card stepper"><b>Dauer</b><div class="row g8"><button type="button" class="round" data-act="dur" data-v="-15" ${d} aria-label="Eine Viertelstunde weniger">${svg('minus', 24, 2.6)}</button>
+      <span class="time" aria-live="polite"><span data-an="tick" data-now="${v}">${round2(v / 60)}<small> Std.</small></span></span>
+      <button type="button" class="round" data-act="dur" data-v="15" ${d} aria-label="Eine Viertelstunde mehr">${svg('plus', 24, 2.6)}</button></div></div></div>`;
+}
+const timeBlock = (d) => `<div>${modeSeg(d)}${fold(!d.part, `<div class="stack" style="padding-top:10px">${stepper('Von', 'from', d.from)}${stepper('Bis', 'to', d.to)}</div>`)}${fold(!!d.part, `<div style="padding-top:10px">${hoursBlock(d)}</div>`)}</div>`;
+function setPart(o, part, dur) {
+  const from = PARTS[part][1], max = Math.floor((1439 - from) / 15) * 15;
+  Object.assign(o, { part, lastPart: part, from, to: from + Math.min(max, Math.max(15, dur)), pause: 0 });
+}
+function setMode(o, mode) {
+  if (mode === (o.part ? 'hours' : 'time')) return;
+  if (mode === 'time') { Object.assign(o, o.exact || {}, { part: null }); return; }
+  const dur = Math.round((o.to - o.from - (o.pause || 0)) / 15) * 15;
+  o.exact = { from: o.from, to: o.to, pause: o.pause || 0 };
+  setPart(o, dur >= 420 ? 'day' : o.from < 720 ? 'am' : o.from < 1020 ? 'pm' : 'ev', dur);
+}
+
 function periodBar(act, title, info, day, canNext, unit, dir) {
   return `<div class="row between g8">
   <button type="button" class="round" data-act="${act}" data-v="-1" aria-label="${unit} zurück">${svg('back', 22, 2.5)}</button>
@@ -230,7 +259,7 @@ function viewHome() {
   let next = '';
   if (!list.length && activeEmps().length) {
     const n = shiftsIn(addDays(day, 1), addDays(day, 28)).find((s) => s.status === 'plan');
-    next = `<div class="card stack"><h2>Heute frei</h2><div class="sub">${n ? `Nächster Einsatz: ${longDay(n.day)}, ${hm(n.from)} Uhr, ${esc(emp(n.emp).name)}` : 'Im Tab «Plan» lassen sich Einsätze eintragen.'}</div></div>`;
+    next = `<div class="card stack"><h2>Heute frei</h2><div class="sub">${n ? `Nächster Einsatz: ${longDay(n.day)}, ${n.part ? PARTS[n.part][0] : `${hm(n.from)} Uhr`}, ${esc(emp(n.emp).name)}` : 'Im Tab «Plan» lassen sich Einsätze eintragen.'}</div></div>`;
   }
   return `<div class="row between" style="align-items:flex-start"><div class="stack g4"><div class="sub">${longDay(day)}</div><h1>Heute</h1><div class="sub">${activeEmps().length ? sub : ''}</div></div>
     <button type="button" class="round" data-act="settings" aria-label="Einstellungen">${svg('gear', 26)}</button></div>
@@ -249,7 +278,7 @@ function viewPlan() {
     const day = addDays(from, i);
     const es = all.filter((s) => s.day === day).map((s) => {
       const e = emp(s.emp), r = s.rule && e.rules.find((x) => x.id === s.rule);
-      const info = s.status === 'out' ? 'ausgefallen' : `${hm(s.from)}–${hm(s.to)} · ${std(hours(s))}${r && r.every === 2 ? ' · alle 2 Wochen' : ''}`;
+      const info = s.status === 'out' ? 'ausgefallen' : `${s.part ? span(s) : `${hm(s.from)}–${hm(s.to)}`} · ${std(hours(s))}${r && r.every === 2 ? ' · alle 2 Wochen' : ''}`;
       return `<button type="button" class="ent c${e.color} ${s.status === 'out' ? 'out' : ''}" data-act="shift" data-id="${esc(s.id)}" data-day="${day}"><span class="grow"><b class="wrap">${esc(e.name)}</b><span>${info}</span></span>${s.status === 'done' ? svg('check', 20, 3) : ''}</button>`;
     }).join('');
     return `<div class="day ${day === now ? 'today' : ''}"><div class="dl"><span class="wd" style="color:${day === now ? 'var(--accent)' : 'var(--text)'}">${DAY2[i]}</span><span>${parseDay(day).getDate()}.</span></div>
@@ -307,7 +336,7 @@ function viewEmp() {
   return `${backBtn()}<div class="row" style="gap:14px">${av(e, 's60')}<h1 class="wrap" style="font-size:30px">${esc(e.name)}</h1></div>
   ${e.address.trim() ? `<a class="card row between" href="${esc(mapsUrl(e))}" target="_blank" rel="noopener" style="text-decoration:none;color:var(--text);border:3px solid var(--accent)">
     <span class="stack g2"><span class="small">Adresse</span><b class="wrap" style="font-size:20px;line-height:1.3">${esc(e.address).replace(/,\s*/g, '<br>')}</b><b style="color:var(--accent)">Route in Karten öffnen</b></span><span style="color:var(--accent);display:flex">${svg('route', 40)}</span></a>` : ''}
-  <div class="card stack" style="gap:12px"><h2>Feste Einsätze</h2>${rules.map((r) => `<div class="row between"><span style="line-height:1.3"><b style="font-size:19px;display:block">${DAYS[r.wd]}</b><span class="small">${r.every === 2 ? `alle 2 Wochen, ab ${dmy(nextOf(r)).replace(/\d{4}$/, '')}` : r.start > now ? `jede Woche, ab ${dmy(nextOf(r)).replace(/\d{4}$/, '')}` : 'jede Woche'}</span></span><b class="nowrap">${span(r)}</b></div>`).join('') || '<span class="sub">Keine festen Tage erfasst.</span>'}</div>
+  <div class="card stack" style="gap:12px"><h2>Feste Einsätze</h2>${rules.map((r) => `<div class="row between"><span style="line-height:1.3"><b style="font-size:19px;display:block">${DAYS[r.wd]}</b><span class="small">${r.every === 2 ? `alle 2 Wochen, ab ${dmy(nextOf(r)).replace(/\d{4}$/, '')}` : r.start > now ? `jede Woche, ab ${dmy(nextOf(r)).replace(/\d{4}$/, '')}` : 'jede Woche'}</span></span><b class="nowrap right">${span(r)}${r.part ? `<br>${std(hours(r))}` : ''}</b></div>`).join('') || '<span class="sub">Keine festen Tage erfasst.</span>'}</div>
   <div class="card stack">${line('Stundensatz', `CHF ${chf(e.rate)}`)}${line('Diese Woche', std(sumHours(doneIn(monday(now), addDays(monday(now), 6), e.id))))}${line(MONTHS[parseDay(now).getMonth()], std(sumHours(doneIn(monthStart(now), monthEnd(now), e.id))))}</div>
   <button type="button" class="btn secondary" data-act="editEmp" data-id="${e.id}">${svg('pen', 22)}Bearbeiten</button>`;
 }
@@ -315,10 +344,10 @@ function viewEmp() {
 /* ---------- Arbeitgeber erfassen und bearbeiten ---------- */
 function empDraft() {
   const e = view.id && emp(view.id);
-  const rows = e ? activeRules(e).map((r) => ({ id: r.id, wd: r.wd, on: true, from: r.from, to: r.to, every: r.every, next: nextOf(r) })) : [];
-  DAYS.forEach((_, wd) => { if (!rows.some((r) => r.wd === wd)) rows.push({ id: 'neu' + wd, wd, on: false, neu: true, from: 480, to: 690, every: 1, next: nextOn(wd, today()) }); });
+  const rows = e ? activeRules(e).map((r) => ({ id: r.id, wd: r.wd, on: true, from: r.from, to: r.to, part: r.part || null, every: r.every, next: nextOf(r) })) : [];
+  DAYS.forEach((_, wd) => { if (!rows.some((r) => r.wd === wd)) rows.push({ id: 'neu' + wd, wd, on: false, neu: true, from: 480, to: 690, part: null, every: 1, next: nextOn(wd, today()) }); });
   rows.sort((a, b) => a.wd - b.wd || a.from - b.from);
-  return { name: e ? e.name : '', address: e ? e.address : '', rate: e ? chf(e.rate).replace('’', '') : '', rows, open: null, retro: 'now', error: '' };
+  return { name: e ? e.name : '', address: e ? e.address : '', rate: e ? chf(e.rate).replace('’', '') : '', rows, retro: 'now', error: '' };
 }
 const parseRate = (t) => { const s = String(t).replace(/[’'\s]|chf/gi, '').replace(',', '.'); return s === '' ? 0 : /^\d+(\.\d{1,2})?$/.test(s) ? +s : NaN; };
 function viewEditEmp() {
@@ -328,15 +357,16 @@ function viewEditEmp() {
   const field = (id, l, type, ph, extra = '') => `<label class="stack" style="gap:6px"><span class="lab">${l}</span><input class="input" id="f-${id}" type="${type}" value="${esc(d[id])}" data-inp="${id}" placeholder="${ph}" autocomplete="off" ${extra}></label>`;
   const rateChanged = !!e && parseRate(d.rate) >= 0 && parseRate(d.rate) !== e.rate && Object.values(db.shifts).some((s) => s.emp === e.id && s.status === 'done');
   const row = (r) => {
-    const open = r.on && d.open === r.id;
     const old = !r.neu && e && e.rules.find((x) => x.id === r.id);
     const base = nextOn(r.wd, old && old.start > today() ? old.start : today()), alt = addDays(base, 7);
     const lab = (s) => `${DAY2[r.wd]} ${dayMonth(s)}`;
-    return fold(r.on, `<div style="padding-top:10px"><div class="rule ${open ? 'open' : ''}">
-      <button type="button" class="rule-h" data-act="ruleOpen" data-id="${r.id}" aria-expanded="${open}"><span><b style="font-size:19px;display:block">${DAYS[r.wd]}</b><span class="small">${span(r)} · ${r.every === 2 ? 'alle 2 Wochen' : 'jede Woche'}</span></span>${svg('down', 22, 2.6)}</button>
-      ${fold(open, `<div class="rule-b"><div class="cols2">${['from', 'to'].map((k) => `<label class="stack g4"><span class="small">${k === 'from' ? 'Von' : 'Bis'}</span><input class="input" type="time" value="${hm(r[k])}" data-chg="ruleTime" data-id="${r.id}" data-k="${k}"></label>`).join('')}</div>
-        <div style="padding-top:10px">${seg(`every:${r.id}`, [[1, 'Jede Woche'], [2, 'Alle 2 Wochen']], r.every)}</div>
-        ${fold(r.every === 2, `<div class="stack g4" style="padding-top:10px"><span class="small">Nächstes Mal am</span>${seg(`next:${r.id}`, [[base, lab(base)], [alt, lab(alt)]], r.next)}</div>`)}</div>`)}
+    return fold(r.on, `<div style="padding-top:10px"><div class="rule stack">
+      <div style="line-height:1.3"><b style="font-size:19px;display:block">${DAYS[r.wd]}</b><span class="small">${span(r)}${r.part ? ` · ${std(hours(r))}` : ''} · ${r.every === 2 ? 'alle 2 Wochen' : 'jede Woche'}</span></div>
+      <div>${modeSeg(r, r.id)}
+        ${fold(!r.part, `<div class="cols2" style="padding-top:10px">${['from', 'to'].map((k) => `<label class="stack g4"><span class="small">${k === 'from' ? 'Von' : 'Bis'}</span><input class="input" type="time" value="${hm(r[k])}" data-chg="ruleTime" data-id="${r.id}" data-k="${k}"></label>`).join('')}</div>`)}
+        ${fold(!!r.part, `<div style="padding-top:10px">${hoursBlock(r, r.id)}</div>`)}</div>
+      <div>${seg(`every:${r.id}`, [[1, 'Jede Woche'], [2, 'Alle 2 Wochen']], r.every)}
+        ${fold(r.every === 2, `<div class="stack g4" style="padding-top:10px"><span class="small">Nächstes Mal am</span>${seg(`next:${r.id}`, [[base, lab(base)], [alt, lab(alt)]], r.next)}</div>`)}</div>
     </div></div>`, 'r-' + r.id);
   };
   return `${backBtn()}<h1 style="font-size:32px">${e ? 'Bearbeiten' : 'Arbeitgeber erfassen'}</h1>
@@ -355,7 +385,7 @@ function saveEmp() {
   const d = draft, rate = parseRate(d.rate), name = d.name.trim();
   const on = d.rows.filter((r) => r.on);
   const bad = on.find((r) => r.to <= r.from);
-  const twice = on.find((a) => on.some((b) => a !== b && a.wd === b.wd && a.from < b.to && b.from < a.to));
+  const twice = on.find((a) => on.some((b) => a !== b && a.wd === b.wd && overlap(a, b)));
   d.error = !name ? 'Bitte einen Namen eingeben.' : Number.isNaN(rate) ? 'Der Stundensatz ist keine gültige Zahl, zum Beispiel 32.50.'
     : bad ? `${DAYS[bad.wd]}: «Bis» muss später sein als «Von».` : twice ? `${DAYS[twice.wd]}: Zwei Einsätze überschneiden sich.` : '';
   if (d.error) { render(); return; }
@@ -370,10 +400,10 @@ function saveEmp() {
   Object.assign(e, { name, address: d.address.trim(), rate });
   d.rows.forEach((r) => {
     const old = e.rules.find((x) => x.id === r.id);
-    const next = { wd: r.wd, from: r.from, to: r.to, every: r.every, anchor: r.next };
+    const next = { wd: r.wd, from: r.from, to: r.to, part: r.part, every: r.every, anchor: r.next };
     if (!old) { if (r.on) e.rules.push({ id: uid(), ...next, start: today(), end: null }); return; }
     if (!r.on) replaceRule(e, old, null);
-    else if (old.from !== r.from || old.to !== r.to || old.every !== r.every || (r.every === 2 && !occurs({ ...old, start: '0000-01-01' }, r.next))) replaceRule(e, old, next);
+    else if (old.from !== r.from || old.to !== r.to || (old.part || null) !== r.part || old.every !== r.every || (r.every === 2 && !occurs({ ...old, start: '0000-01-01' }, r.next))) replaceRule(e, old, next);
   });
   save(); toast('Gespeichert'); back();
 }
@@ -397,12 +427,12 @@ const isAhead = (day, from) => day > today() || (day === today() && from > nowMi
 function viewShift() {
   const s = findShift(view.id, view.day);
   if (!s) return null;
-  draft ??= { from: s.from, to: s.to, pause: s.pause, note: s.note, error: '' };
+  draft ??= { from: s.from, to: s.to, part: s.part || null, pause: s.pause, note: s.note, error: '' };
   const d = draft, e = emp(s.emp), h = hours(d);
   const pauses = [[0, 'Keine'], [15, '15 Min.'], [30, '30 Min.'], [60, '1 Std.']];
   return `${backBtn()}<div class="stack g2"><h1 style="font-size:32px">Zeit anpassen</h1><span class="sub wrap">${esc(e.name)} · ${longDay(s.day)}</span></div>
-  <div class="stack">${stepper('Von', 'from', d.from)}${stepper('Bis', 'to', d.to)}</div>
-  <div class="stack g8"><b>Pause</b>${seg('pause', pauses, d.pause)}</div>
+  ${timeBlock(d)}
+  ${fold(!d.part, `<div class="stack g8"><b>Pause</b>${seg('pause', pauses, d.pause)}</div>`)}
   <div class="hint row between"><b style="font-size:26px" data-an="up" data-now="${h}">${std(h)}</b><span data-an="up" data-now="${h}">CHF ${chf(h * (s.rate ?? e.rate))}</span></div>
   <label class="stack" style="gap:6px"><span class="row between"><b>Notiz</b><span class="small">freiwillig</span></span><input class="input" id="f-note" type="text" value="${esc(d.note)}" data-inp="note" maxlength="200" placeholder="z. B. Fenster geputzt"></label>
   ${fold(!!d.error, `<div class="error" role="alert">${esc(d.error)}</div>`)}
@@ -412,9 +442,9 @@ function viewShift() {
 }
 function saveShift() {
   const s = findShift(view.id, view.day), d = draft;
-  if (clash(s.emp, s.day, d.from, d.to, s.id)) { d.error = 'Zu dieser Zeit ist bei diesem Arbeitgeber schon ein Einsatz eingetragen.'; render(); return; }
+  if (clash(s.emp, s.day, d, s.id)) { d.error = 'Zu dieser Zeit ist bei diesem Arbeitgeber schon ein Einsatz eingetragen.'; render(); return; }
   const ahead = isAhead(s.day, d.from);
-  putShift(s, { from: d.from, to: d.to, pause: d.pause, note: d.note.trim(), status: ahead ? 'plan' : 'done', rate: ahead ? null : (s.rate ?? emp(s.emp).rate) });
+  putShift(s, { from: d.from, to: d.to, part: d.part, pause: d.pause, note: d.note.trim(), status: ahead ? 'plan' : 'done', rate: ahead ? null : (s.rate ?? emp(s.emp).rate) });
   if (!ahead) ui.touched.add(s.id);
   toast(ahead ? 'Neue Zeit geplant' : `${std(hours(d))} notiert`); back();
 }
@@ -423,29 +453,29 @@ function saveShift() {
 function viewNewShift() {
   const list = activeEmps();
   if (!list.length) return `${backBtn()}<h1 style="font-size:32px">Einsatz planen</h1>${noEmployer('Für einen Einsatz braucht es zuerst einen Arbeitgeber.')}`;
-  draft ??= { emp: list.length === 1 ? list[0].id : null, day: view.day || today(), from: 540, to: 660, pause: 0, rep: 0, error: '' };
+  draft ??= { emp: list.length === 1 ? list[0].id : null, day: view.day || today(), from: 540, to: 660, part: null, pause: 0, rep: 0, error: '' };
   const d = draft, late = !d.rep && !isAhead(d.day, d.from) && (d.day < today() || d.to <= nowMin());
   return `${backBtn()}<h1 style="font-size:32px">Einsatz planen</h1>
   <div class="stack g8"><b>Bei wem?</b>${list.map((e) => `<button type="button" class="pick" data-act="pick" data-id="${e.id}" aria-pressed="${d.emp === e.id}">${av(e, 's36')}<span class="wrap">${esc(e.name)}</span>${d.emp === e.id ? svg('check', 24, 3) : ''}</button>`).join('')}</div>
   <div class="stack g8"><b>Wann?</b><label class="field"><span>${longDay(d.day)}</span>${svg('cal')}<input class="over" type="date" value="${d.day}" data-chg="newDay" aria-label="Tag wählen"></label></div>
-  <div class="stack">${stepper('Von', 'from', d.from)}${stepper('Bis', 'to', d.to)}</div>
+  ${timeBlock(d)}
   <div class="stack g8"><b>Wiederholen?</b>${seg('rep', [[0, 'Nur einmal'], [1, 'Jede Woche'], [2, 'Alle 2 Wochen']], d.rep)}</div>
   ${fold(!!d.error, `<div class="error" role="alert">${esc(d.error)}</div>`)}
   <button type="button" class="btn" data-act="saveNew">${svg('check', 26, 2.5)}${std(hours(d))} ${late ? 'eintragen' : 'planen'}</button>`;
 }
 // Trifft ein neuer fester Einsatz irgendwann auf einen bestehenden festen Einsatz?
-const ruleClash = (e, d) => activeRules(e).some((r) => r.wd === weekday(d.day) && r.from < d.to && d.from < r.to
+const ruleClash = (e, d) => activeRules(e).some((r) => r.wd === weekday(d.day) && overlap(r, d)
   && (r.every === 1 || d.rep === 1 || (diffDays(r.anchor, d.day) / 7) % 2 === 0));
 function saveNew() {
   const d = draft, e = emp(d.emp);
-  d.error = !e ? 'Bitte einen Arbeitgeber antippen.' : clash(e.id, d.day, d.from, d.to) || (d.rep && ruleClash(e, d)) ? 'Zu dieser Zeit ist bei diesem Arbeitgeber schon ein Einsatz eingetragen.' : '';
+  d.error = !e ? 'Bitte einen Arbeitgeber antippen.' : clash(e.id, d.day, d) || (d.rep && ruleClash(e, d)) ? 'Zu dieser Zeit ist bei diesem Arbeitgeber schon ein Einsatz eingetragen.' : '';
   if (d.error) { render(); return; }
   if (d.rep) {
-    e.rules.push({ id: uid(), wd: weekday(d.day), from: d.from, to: d.to, every: d.rep, start: d.day, end: null, anchor: d.day });
+    e.rules.push({ id: uid(), wd: weekday(d.day), from: d.from, to: d.to, part: d.part, every: d.rep, start: d.day, end: null, anchor: d.day });
     save(); toast('Einsätze geplant');
   } else {
     const late = d.day < today() || (d.day === today() && d.to <= nowMin());
-    putShift({ id: uid(), emp: e.id, day: d.day, from: d.from, to: d.to, pause: 0, note: '', rule: null }, { status: late ? 'done' : 'plan', rate: late ? e.rate : null });
+    putShift({ id: uid(), emp: e.id, day: d.day, from: d.from, to: d.to, part: d.part, pause: 0, note: '', rule: null }, { status: late ? 'done' : 'plan', rate: late ? e.rate : null });
     toast(late ? `${std(hours(d))} notiert` : 'Einsatz geplant');
   }
   ui.plan = { at: d.day, dir: d.day >= ui.plan.at ? 1 : -1 };
@@ -485,7 +515,7 @@ function viewReport() {
   ${fold(d.range === 'x', `<div class="cols2" style="padding-top:10px">${[['from', 'Von'], ['to', 'Bis']].map(([k, l]) => `<label class="stack g4"><span class="small">${l}</span><input class="input" type="date" value="${d[k]}" data-chg="repDate" data-k="${k}"></label>`).join('')}</div>`)}</div>
   <div class="card stack"><div class="stack g2"><h2>Stunden ${r.title}</h2><span class="small wrap">${esc(r.e.name)}</span></div>
   ${r.list.length ? `<div><table class="t"><thead><tr><th scope="col">Tag</th><th scope="col">Zeit</th><th scope="col" class="right">Stunden</th></tr></thead>
-    <tbody>${r.list.map((s) => `<tr><th scope="row" class="nowrap">${short(s.day)}</th><td>${hm(s.from)}–${hm(s.to)}${s.pause ? `<br><span class="small">Pause ${s.pause} Min.</span>` : ''}</td><td class="right">${hours(s)}</td></tr>`).join('')}</tbody>
+    <tbody>${r.list.map((s) => `<tr><th scope="row" class="nowrap">${short(s.day)}</th><td>${s.part ? span(s) : `${hm(s.from)}–${hm(s.to)}`}${s.pause ? `<br><span class="small">Pause ${s.pause} Min.</span>` : ''}</td><td class="right">${hours(s)}</td></tr>`).join('')}</tbody>
     <tfoot><tr><th scope="row">Total</th><td></td><td class="right">${r.total}</td></tr></tfoot></table>
     ${fold(m, `<div class="hint" style="padding:10px 12px;font-size:17px">${r.money.parts.map((p) => `<div class="row between"><span>${p.h} × CHF ${chf(p.rate)}</span><b class="nowrap">CHF ${chf(p.sum)}</b></div>`).join('')}${r.money.parts.length > 1 ? `<div class="row between"><b>Total</b><b>CHF ${chf(r.money.sum)}</b></div>` : ''}</div>`)}</div>
     ${r.notes.map((s) => `<span class="small wrap" style="color:var(--text)"><b>${short(s.day)}</b> ${esc(s.note)}</span>`).join('')}` : '<span class="sub">Keine erledigten Einsätze in diesem Zeitraum.</span>'}</div>
@@ -550,7 +580,7 @@ function buildReportPdf(d) {
     const note = pdfWrap(s.note, 9.5, R - X.note);
     const h = Math.max(1, note.length) * 12 + 8;
     need(h, true);
-    text(X.day, y, `${DAY2[weekday(s.day)]} ${dmy(s.day)}`, 10, true); text(X.time, y, `${hm(s.from)} – ${hm(s.to)}`, 10);
+    text(X.day, y, `${DAY2[weekday(s.day)]} ${dmy(s.day)}`, 10, true); text(X.time, y, span(s), 10);
     if (s.pause) text(X.pause, y, `${s.pause} Min.`, 10);
     rtext(X.hours, y, hours(s).toFixed(2), 10); note.forEach((l, k) => text(X.note, y - k * 12, l, 9.5));
     y -= h;
@@ -773,10 +803,12 @@ const ACT = {
     const wd = +b.dataset.v, rows = draft.rows.filter((r) => r.wd === wd), on = !rows.some((r) => r.on);
     rows.forEach((r) => { r.on = on; });
     const like = draft.rows.find((r) => r.on && r.wd !== wd); // Zeiten vom ersten Tag vorschlagen
-    if (on && like && rows[0].neu && !rows[0].seen) Object.assign(rows[0], { from: like.from, to: like.to });
-    rows[0].seen = true; draft.open = on ? rows[0].id : draft.open; draft.error = ''; render();
+    if (on && like && rows[0].neu && !rows[0].seen) Object.assign(rows[0], { from: like.from, to: like.to, part: like.part, lastPart: like.lastPart });
+    rows[0].seen = true; draft.error = ''; render();
   },
-  ruleOpen: (b) => { draft.open = draft.open === b.dataset.id ? null : b.dataset.id; render(); },
+  mode: (b, id) => { setMode(id ? rowOf(id) : draft, b.dataset.v); draft.error = ''; render(); },
+  part: (b) => { const o = b.dataset.id ? rowOf(b.dataset.id) : draft; setPart(o, b.dataset.v, o.to - o.from); draft.error = ''; render(); },
+  dur: (b) => { const o = b.dataset.id ? rowOf(b.dataset.id) : draft; setPart(o, o.part, o.to - o.from + +b.dataset.v); render(); },
   every: (b, id) => { rowOf(id).every = +b.dataset.v; render(); }, next: (b, id) => { rowOf(id).next = b.dataset.v; render(); },
   retro: (b) => { draft.retro = b.dataset.v; render(); },
   pdf: () => { const r = reportData(draft); shareFile(new File([buildReportPdf(draft)], safeName(`Stunden ${r.e.name} ${r.title}`) + '.pdf', { type: 'application/pdf' })); },
@@ -790,7 +822,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (!b || b.disabled || leaving) return;
   const [name, arg] = b.dataset.act.split(':');
-  if (name === 'step' && held) { held = false; return; }
+  if ((name === 'step' || name === 'dur') && held) { held = false; return; }
   ACT[name](b, arg);
 });
 // Plus und Minus gedrückt halten: läuft weiter
@@ -798,13 +830,13 @@ let holdTimer = null;
 const holdEnd = () => { clearTimeout(holdTimer); holdTimer = null; };
 document.addEventListener('pointerdown', (e) => {
   held = false; holdEnd();
-  const b = e.target.closest('[data-act="step"]');
+  const b = e.target.closest('[data-act="step"],[data-act="dur"]');
   if (!b) return;
-  const run = () => { held = true; if (!draft) return holdEnd(); ACT.step(b); holdTimer = setTimeout(run, 130); };
+  const run = () => { held = true; if (!draft) return holdEnd(); ACT[b.dataset.act](b); holdTimer = setTimeout(run, 130); };
   holdTimer = setTimeout(run, 450);
 });
 ['pointerup', 'pointercancel', 'blur'].forEach((t) => window.addEventListener(t, holdEnd));
-document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-act="step"]')) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-act="step"],[data-act="dur"]')) e.preventDefault(); });
 
 document.addEventListener('input', (e) => { const k = e.target.dataset.inp; if (k && draft) { draft[k] = e.target.value; if (k === 'rate' || draft.error) { if (k !== 'rate') draft.error = ''; render(); } } });
 const CHG = {

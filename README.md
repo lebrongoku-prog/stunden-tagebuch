@@ -3,7 +3,7 @@
 Eine einfache Web-App fürs iPhone, mit der man Arbeitsstunden bei mehreren Arbeitgebern festhält. Aufbau und Bedienung wie beim Blutdruck-Tagebuch.
 
 - **Heute:** Die geplanten Einsätze des Tages. Ein Tipp auf «Einsatz erledigt» genügt. Unbestätigte Einsätze der letzten Zeit bleiben darunter stehen.
-- **Plan:** Wochenplan mit allen Arbeitgebern. Einsätze einmalig, jede Woche oder alle 2 Wochen.
+- **Plan:** Wochenplan mit allen Arbeitgebern. Einsätze einmalig, jede Woche oder alle 2 Wochen. Die Arbeitszeit lässt sich genau (von – bis) oder nur in Stunden angeben, zum Beispiel «Vormittag, 3 Stunden».
 - **Stunden:** Stunden und Beträge in CHF pro Woche und Monat. Es zählen nur erledigte Einsätze.
 - **Bericht:** Pro Arbeitgeber und Zeitraum als PDF, über das Teilen-Menü per Mail, WhatsApp oder zum Drucken.
 - **Arbeitgeber:** Adresse (öffnet die Route in Karten), Stundensatz, feste Tage.
