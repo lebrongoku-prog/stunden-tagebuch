@@ -258,10 +258,10 @@ function shiftCard(s, { current, old }) {
   if (!isOpen) ui.chip[s.id] = s.status === 'done'
     ? `<span class="chip good">${svg('check', 18, 3)}${dauer(mins(s))}</span>` : '<span class="chip">Ausgefallen</span>';
   const who = `${av(e)}<span class="stack g2"><span class="name wrap">${esc(e.name)}</span>${old ? `<span class="sub">${longDay(s.day)}</span>` : ''}<span class="sub">${span(s)}</span></span>`;
-  const asking = isOpen && !!ui.ask && ui.ask.id === s.id;
+  const asking = s.status !== 'out' && !!ui.ask && ui.ask.id === s.id;
   const o = asking ? ui.ask : { ...newWork(s), from: s.from, part: s.part, error: '' };
   const d = `data-id="${esc(s.id)}" data-day="${s.day}"`;
-  return `<div class="card shift ${isOpen && current ? 'current' : ''}" data-key="s-${esc(s.id)}">
+  return `<div class="card shift ${asking || (isOpen && current) ? 'current' : ''}" data-key="s-${esc(s.id)}">
     <div class="row between"><button type="button" class="plainbtn row grow" data-act="toggle" ${d} ${isOpen ? `aria-expanded="${!!current}"` : 'disabled'}>${who}</button>${old ? (isOpen ? `<span class="turn ${current ? 'on' : ''}">${svg('down', 24, 2.6)}</span>` : '') : routeBtn(e)}</div>
     ${fold(isOpen && current && !asking, `<div class="pad stack" style="gap:12px">
       <button type="button" class="btn" data-act="done" ${d}>${svg('check', 26, 2.5)}Einsatz erledigt</button>
@@ -269,7 +269,7 @@ function shiftCard(s, { current, old }) {
     ${fold(asking, `<div class="pad stack" style="gap:12px">${workBlock(o, 'ask', lastMins(s.emp, s.day, s.id))}
       <div>${fold(!!o.error, `<div class="error" role="alert" style="margin-bottom:12px">${esc(o.error)}</div>`)}<button type="button" class="btn" data-act="saveAsk" ${d}>${svg('check', 26, 2.5)}Speichern</button></div>
       <button type="button" class="link" style="margin:0 auto" data-act="stopAsk">Abbrechen</button></div>`)}
-    ${fold(!isOpen, `<div class="pad row g8"><span data-an="pop" data-now="${s.status}">${ui.chip[s.id] || ''}</span><button type="button" class="link" data-act="undo" ${d}>${svg('undo', 20)}Rückgängig</button></div>`)}
+    ${fold(!isOpen && !asking, `<div class="pad row g8"><span data-an="pop" data-now="${s.status}${mins(s)}">${ui.chip[s.id] || ''}</span>${s.status === 'out' ? `<button type="button" class="link" data-key="un" data-act="undo" ${d}>${svg('undo', 20)}Rückgängig</button>` : `<button type="button" class="link" data-key="ed" data-act="done" ${d}>${svg('pen', 20)}Bearbeiten</button>`}</div>`)}
   </div>`;
 }
 function viewHome() {
@@ -809,11 +809,12 @@ const shiftOf = (b) => findShift(b.dataset.id, b.dataset.day);
 const ACT = {
   back: () => back(), tab: (b) => showTab(b.dataset.v), settings: () => go({ name: 'settings' }),
   toggle: (b) => { const s = shiftOf(b); if (!s) return; ui.ask = null; ui.open = b.getAttribute('aria-expanded') === 'true' ? '-' : s.id; render(); },
+  // «Einsatz erledigt» und «Bearbeiten»: dieselben Felder, beim Bearbeiten bereits ausgefüllt
   done: (b) => { const s = shiftOf(b); if (!s) return; ui.ask = { id: s.id, day: s.day, from: s.from, part: s.part || null, ...newWork(s), error: '' }; render(); },
   stopAsk: () => { ui.open = ui.ask && ui.ask.id; ui.ask = null; render(); },
   saveAsk: (b) => {
     const s = shiftOf(b), o = ui.ask;
-    if (!s || !o || s.status !== 'plan') return;
+    if (!s || !o || o.id !== s.id) return;
     const v = worked(o);
     if (!v) { o.error = workError(o); render(); return; }
     finish(s, v); ui.touched.add(s.id); ui.open = null; ui.ask = null; toast(`${dauer(v)} notiert`); render();
