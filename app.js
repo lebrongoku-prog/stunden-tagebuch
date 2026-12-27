@@ -62,7 +62,7 @@ const chf = (x) => { const [a, b] = Math.abs(round2(x)).toFixed(2).split('.'); r
               Geplant ist nur die Startzeit (from). to steht erst fest, wenn der Einsatz erledigt ist,
               und darf über Mitternacht hinausgehen (mehr als 1439).
    Aus den Regeln berechnete Einsätze werden erst gespeichert, wenn etwas damit geschieht. */
-const emptyDb = () => ({ v: 1, employers: [], shifts: {}, settings: { money: true, by: 'hours' } });
+const emptyDb = () => ({ v: 1, employers: [], shifts: {}, settings: { money: true } });
 let db = load();
 let byDay = null;
 
@@ -89,7 +89,6 @@ function cleanDb(raw) {
       rate: s.rate == null ? null : Math.max(0, +s.rate || 0), rule: s.rule ? String(s.rule) : null
     };
   });
-  o.settings.by = raw.settings && raw.settings.by === 'end' ? 'end' : 'hours';
   o.settings.money = !(raw.settings && raw.settings.money === false);
   return o;
 }
@@ -207,30 +206,30 @@ const stepper = (label, k, v) => `<div class="card stepper"><b>${label}</b><div 
   <button type="button" class="round" data-act="step" data-k="${k}" data-v="15" aria-label="${label}: 15 Minuten später">${svg('plus', 24, 2.6)}</button></div></div>`;
 const startField = (d) => stepper('Startzeit', 'from', d.part ? null : d.from);
 
-/* Geleistete Zeit: entweder Stunden und Minuten (by: hours) oder die Endzeit (by: end).
-   o ist ui.ask (Karte unter «Heute») oder draft (Unterseite) und enthält from, part, by, h, m, end. */
+/* Geleistete Zeit: Endzeit (end) und Stunden/Minuten (h, m) stehen nebeneinander und füllen sich gegenseitig aus.
+   Massgebend ist die Dauer. o ist ui.ask (Karte unter «Heute») oder draft (Unterseite) und enthält from, part, h, m, end. */
 function durOf(t) {
   const h = t.h.trim().replace(',', '.'), m = t.m.trim();
   if (!/^\d*(\.\d+)?$/.test(h) || !/^\d*$/.test(m)) return null;
   const v = Math.round((+h || 0) * 60) + (+m || 0);
   return v > 0 && v <= 1439 ? v : null;
 }
-function worked(o) {
-  if (o.by !== 'end' || o.part) return durOf(o);
-  if (o.end == null) return null;
-  const v = (o.end - o.from + 1440) % 1440;
-  return v > 0 && (o.end > o.from || v <= 720) ? v : null; // nach Mitternacht höchstens 12 Stunden, sonst ist es ein Versehen
+const worked = (o) => durOf(o);
+const fromDur = (o) => { const v = durOf(o); o.end = v ? (o.from + v) % 1440 : null; };
+function fromEnd(o) {
+  const v = o.end == null ? 0 : (o.end - o.from + 1440) % 1440;
+  const ok = v > 0 && (o.end > o.from || v <= 720); // nach Mitternacht höchstens 12 Stunden, sonst ist es ein Versehen
+  Object.assign(o, workFor(ok ? v : 0, o.from), { end: o.end });
 }
 const workFor = (min, from) => ({ h: String(Math.floor(min / 60) || ''), m: String(min % 60 || ''), end: min ? (from + min) % 1440 : null });
-const newWork = (s) => ({ by: db.settings.by, ...workFor(mins(s), s.from) });
-const workError = (o) => (o.by !== 'end' || o.part ? 'Bitte die Stunden oder Minuten eintragen.' : o.end == null ? 'Bitte die Endzeit wählen.' : `Die Endzeit passt nicht zur Startzeit ${hm(o.from)}.`);
+const newWork = (s) => workFor(mins(s), s.from);
+const workError = (o) => (o.part ? 'Bitte die Stunden oder Minuten eintragen.' : o.end == null ? 'Bitte die Endzeit oder die Stunden eintragen.' : `Die Endzeit passt nicht zur Startzeit ${hm(o.from)}.`);
 function workBlock(o, own, last) {
-  const byEnd = o.by === 'end' && !o.part, v = worked(o), d = `data-own="${own}"`;
+  const d = `data-own="${own}"`;
   const box = (k, l, mode) => `<label class="stack g4"><span class="small">${l}</span><input class="input dur" type="text" inputmode="${mode}" value="${esc(o[k])}" data-dur="${k}" data-chg="dur" ${d} placeholder="0" maxlength="5" autocomplete="off" aria-label="Dauer: ${l}"></label>`;
   return `<div class="stack"><h2>Wie lange hast du gearbeitet?</h2>
-    ${o.part ? '' : seg(`by:${own}`, [['hours', 'Stunden'], ['end', 'Endzeit']], byEnd ? 'end' : 'hours')}
-    <div>${fold(!byEnd, `<div class="cols2">${box('h', 'Stunden', 'decimal')}${box('m', 'Minuten', 'numeric')}</div>`)}
-    ${fold(byEnd, `<label class="stack g4"><span class="small">Gearbeitet bis</span><input class="input dur" type="time" value="${o.end == null ? '' : hm(o.end)}" data-chg="endAt" ${d} aria-label="Endzeit"></label><div class="small" style="padding-top:6px;min-height:28px">${v ? `Das sind <b style="color:var(--text)">${dauer(v)}</b>` : ''}</div>`)}</div>
+    ${own === 'ask' ? `<div class="row between"><span>Startzeit</span><b style="font-size:22px">${o.part ? PARTS[o.part] : hm(o.from)}</b></div>` : ''}
+    <div class="work ${o.part ? 'two' : ''}">${o.part ? '' : `<label class="stack g4" data-key="end"><span class="small">Endzeit</span><input class="input dur" type="time" value="${o.end == null ? '' : hm(o.end)}" data-chg="endAt" ${d} aria-label="Endzeit"></label>`}${box('h', 'Stunden', 'decimal')}${box('m', 'Minuten', 'numeric')}</div>
     ${last ? `<button type="button" class="btn secondary last" data-act="last" data-v="${last}" ${d}>Wie letztes Mal: ${dauer(last)}</button>` : ''}</div>`;
 }
 
@@ -358,12 +357,10 @@ function viewEmp() {
   const e = emp(view.id);
   if (!e) return null;
   const now = today(), rules = activeRules(e);
-  const line = (l, r) => `<div class="row between"><span>${l}</span><b class="nowrap">${r}</b></div>`;
   return `${backBtn()}<div class="row" style="gap:14px">${av(e, 's60')}<h1 class="wrap" style="font-size:30px">${esc(e.name)}</h1></div>
-  ${e.address.trim() ? `<a class="card row between" href="${esc(mapsUrl(e))}" target="_blank" rel="noopener" style="text-decoration:none;color:var(--text);border:3px solid var(--accent)">
-    <span class="stack g2"><span class="small">Adresse</span><b class="wrap" style="font-size:20px;line-height:1.3">${esc(e.address).replace(/,\s*/g, '<br>')}</b><b style="color:var(--accent)">Route in Karten öffnen</b></span><span style="color:var(--accent);display:flex">${svg('route', 40)}</span></a>` : ''}
+  ${e.address.trim() ? `<div class="card row between"><span class="stack g2"><span class="small">Adresse</span><b class="wrap" style="font-size:20px;line-height:1.3">${esc(e.address).replace(/,\s*/g, '<br>')}</b></span>${routeBtn(e)}</div>` : ''}
   <div class="card stack" style="gap:12px"><h2>Feste Einsätze</h2>${rules.map((r) => `<div class="row between"><span style="line-height:1.3"><b style="font-size:19px;display:block">${DAYS[r.wd]}</b><span class="small">${r.every === 0 ? 'individuell' : r.every === 2 ? `alle 2 Wochen, ab ${dmy(nextOf(r)).replace(/\d{4}$/, '')}` : r.start > now ? `jede Woche, ab ${dmy(nextOf(r)).replace(/\d{4}$/, '')}` : 'jede Woche'}</span></span><b class="nowrap right">${span(r)}</b></div>`).join('') || '<span class="sub">Keine festen Tage erfasst.</span>'}</div>
-  <div class="card stack">${line('Stundensatz', `CHF ${chf(e.rate)}`)}${line('Diese Woche', std(sumHours(doneIn(monday(now), addDays(monday(now), 6), e.id))))}${line(MONTHS[parseDay(now).getMonth()], std(sumHours(doneIn(monthStart(now), monthEnd(now), e.id))))}</div>
+  <div class="card stack"><div class="row between"><span>Stundensatz</span><b class="nowrap">CHF ${chf(e.rate)}</b></div></div>
   <button type="button" class="btn secondary" data-act="editEmp" data-id="${e.id}">${svg('pen', 22)}Bearbeiten</button>`;
 }
 
@@ -484,7 +481,7 @@ const isPast = (d) => d.rep === 'once' && d.day < today();
 function viewNewShift() {
   const list = activeEmps();
   if (!list.length) return `${backBtn()}<h1 style="font-size:32px">Einsatz planen</h1>${noEmployer('Für einen Einsatz braucht es zuerst einen Arbeitgeber.')}`;
-  draft ??= { emp: list.length === 1 ? list[0].id : null, day: view.day || today(), from: 540, part: null, rep: 'once', by: db.settings.by, ...workFor(0, 540), error: '' };
+  draft ??= { emp: list.length === 1 ? list[0].id : null, day: view.day || today(), from: 540, part: null, rep: 'once', ...workFor(0, 540), error: '' };
   const d = draft, past = isPast(d);
   return `${backBtn()}<h1 style="font-size:32px">Einsatz planen</h1>
   <div class="stack g8"><b>Bei wem?</b>${list.map((e) => `<button type="button" class="pick" data-act="pick" data-id="${e.id}" aria-pressed="${d.emp === e.id}">${av(e, 's36')}<span class="wrap">${esc(e.name)}</span>${d.emp === e.id ? svg('check', 24, 3) : ''}</button>`).join('')}</div>
@@ -803,7 +800,9 @@ function closeSheet(v) {
 /* ---------- Eingaben ---------- */
 function setTime(k, v) {
   if (v < 0 || v > 1439) return;
-  Object.assign(draft, { [k]: v, part: null, error: '' }); render();
+  Object.assign(draft, { [k]: v, part: null, error: '' });
+  if (draft.h !== undefined) fromDur(draft); // die Dauer bleibt, das Ende rückt mit
+  render();
 }
 const rowOf = (id) => draft.rows.find((r) => r.id === id);
 const shiftOf = (b) => findShift(b.dataset.id, b.dataset.day);
@@ -818,11 +817,6 @@ const ACT = {
     const v = worked(o);
     if (!v) { o.error = workError(o); render(); return; }
     finish(s, v); ui.touched.add(s.id); ui.open = null; ui.ask = null; toast(`${dauer(v)} notiert`); render();
-  },
-  by: (b, own) => {
-    const o = workOwner(own), v = worked(o);
-    Object.assign(o, { by: b.dataset.v, error: '' }, v ? workFor(v, o.from) : {});
-    db.settings.by = o.by; save(); render(); // beim nächsten Mal gleich so anzeigen
   },
   last: (b) => { const o = workOwner(b.dataset.own); Object.assign(o, workFor(+b.dataset.v, o.from), { error: '' }); render(); },
   markDone: () => { draft.done = true; draft.error = ''; render(); },
@@ -890,12 +884,12 @@ document.addEventListener('input', (e) => {
   const t = e.target, f = t.dataset.dur;
   const o = f && workOwner(t.dataset.own);
   if (!o) return;
-  o[f] = t.value; o.error = ''; render();
+  o[f] = t.value; o.error = ''; fromDur(o); render();
 });
 document.addEventListener('input', (e) => { const k = e.target.dataset.inp; if (k && draft) { draft[k] = e.target.value; if (k === 'rate' || draft.error) { if (k !== 'rate') draft.error = ''; render(); } } });
 const CHG = {
   dur: (t) => { const o = workOwner(t.dataset.own), v = o && durOf(o); if (v) { Object.assign(o, workFor(v, o.from)); render(); } }, // «2,5» wird zu 2 Stunden 30 Minuten
-  endAt: (t) => { const o = workOwner(t.dataset.own); if (!o) return; o.end = toMin(t.value); o.error = ''; render(); },
+  endAt: (t) => { const o = workOwner(t.dataset.own); if (!o) return; o.end = toMin(t.value); o.error = ''; fromEnd(o); render(); },
   time: (t) => { const v = toMin(t.value); if (v != null) setTime(t.dataset.k, v); render(); },
   ruleTime: (t) => { const v = toMin(t.value); if (v != null) Object.assign(rowOf(t.dataset.id), { from: v, part: null }); draft.error = ''; render(); },
   newDay: (t) => { if (isDay(t.value)) draft.day = t.value; draft.error = ''; render(); },

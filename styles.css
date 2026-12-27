@@ -136,6 +136,8 @@ input[type="time"].dur { justify-content: center; }
 .parts button { min-height: 48px; border-radius: 14px; border: 2px solid var(--line-strong); background: var(--card); padding: 0 4px; font-size: 17px; font-weight: 700; transition: background-color .25s ease, border-color .25s ease, color .25s ease; }
 .parts button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.last { background: var(--accent-bg); border-color: var(--accent-bg); font-size: 17px; }
+.work { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; } .work.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.work .input { padding: 0 6px; }
 .input.dur { text-align: center; font-weight: 700; font-size: 22px; } .input.dur::placeholder { font-weight: 400; }
 .opt { min-height: 48px; padding: 4px 12px; border-radius: 14px; font-size: 17px; }
 .opt > svg { opacity: 0; transform: scale(.6); transition: opacity .2s ease, transform .25s var(--ease); } .opt[aria-pressed="true"] > svg { opacity: 1; transform: none; }
@@ -170,3 +172,15 @@ button:focus-visible, a:focus-visible, .input:focus { outline: 3px solid #7FA6D6
 @keyframes fadeIn { from { opacity: 0; } } @keyframes fadeOut { to { opacity: 0; } }
 @keyframes sheetUp { from { transform: translateY(100%); } } @keyframes sheetDown { to { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Sehr schmale Anzeige, z. B. iPhone mit vergrösserter Darstellung */
+@media (max-width: 350px) {
+  .stepper { padding-left: 12px; padding-right: 12px; }
+  .stepper > b { font-size: 16px; }
+  .stepper .row { gap: 4px; }
+  .stepper .round { width: 44px; height: 44px; }
+  .stepper .time { width: 80px; font-size: 25px; }
+  .card .row.g8:has(> .duo) { flex-direction: column; align-items: stretch; }
+  .work { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .work .input { padding: 0 2px; font-size: 18px; }
+}
